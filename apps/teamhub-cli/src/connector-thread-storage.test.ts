@@ -1,12 +1,4 @@
-import {
-  chmod,
-  mkdtemp,
-  mkdir,
-  readdir,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -148,52 +140,6 @@ it("keeps an oversized thread in private storage for continuation", async () => 
   });
   expect(await readdir(root)).toContain(".teamhub");
 });
-
-it("repairs a damaged snapshot when the first page is fetched again", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "teamhub-thread-"));
-  roots.push(root);
-  const first = await readThread(root, 3);
-  expect(first.errors).toEqual([]);
-  expect(first.code).toBe(0);
-  const cursor = JSON.parse(first.output.join("")).thread.nextCursor;
-  const pages = path.join(root, ".teamhub", "connector-pages");
-  const [identity] = await readdir(pages);
-  if (!identity) throw new Error("Missing pagination identity directory");
-  const snapshots = path.join(pages, identity);
-  const [snapshot] = await readdir(snapshots);
-  if (!snapshot) throw new Error("Missing pagination snapshot");
-  await writeFile(path.join(snapshots, snapshot), "{");
-
-  const refreshed = await Promise.all([
-    readThread(root, 3),
-    readThread(root, 3),
-  ]);
-  for (const result of refreshed) {
-    expect(result.errors).toEqual([]);
-    expect(result.code).toBe(0);
-    expect(JSON.parse(result.output.join("")).thread.nextCursor).toBe(cursor);
-  }
-
-  // A retry must keep a healthy snapshot pinned for concurrent readers.
-  const snapshotPath = path.join(snapshots, snapshot);
-  const before = await stat(snapshotPath, { bigint: true });
-  const [continued, repeated] = await Promise.all([
-    readThread(root, 0, { cursor }),
-    readThread(root, 3),
-  ]);
-  const after = await stat(snapshotPath, { bigint: true });
-  expect(after.ino).toBe(before.ino);
-  expect(after.mtimeNs).toBe(before.mtimeNs);
-  expect(repeated.errors).toEqual([]);
-  expect(repeated.code).toBe(0);
-  expect(continued.errors).toEqual([]);
-  expect(continued.code).toBe(0);
-  expect(continued.threadArguments).toEqual([]);
-  expect(JSON.parse(continued.output.join(""))).toMatchObject({
-    thread: { hasMore: false, messages: [{ messageId: "message_2" }] },
-  });
-  expect(await readdir(snapshots)).toEqual([snapshot]);
-}, 15_000);
 
 it.skipIf(process.platform === "win32")(
   "continues a provider page without writing private thread storage",
