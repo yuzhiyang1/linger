@@ -467,8 +467,9 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
           text_item: { text: message.text },
         },
         quoteText: message.text,
+        roomSeq: message.roomSeq,
         teamHubMessageId: message.teamHubMessageId,
-        label: "sendMessage",
+        stage: "text",
       });
     } catch (err) {
       return this.#handleSendError(
@@ -517,8 +518,9 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
       return await this.#postMessageItem({
         item: uploaded.item,
         quoteText: media.filename,
+        roomSeq: media.roomSeq,
         teamHubMessageId: media.teamHubMessageId,
-        label: "sendMediaMessage",
+        stage: "media_message",
       });
     } catch (err) {
       return this.#handleSendError(
@@ -556,8 +558,9 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
   async #postMessageItem(params: {
     readonly item: Record<string, unknown>;
     readonly quoteText: string;
+    readonly roomSeq: number;
     readonly teamHubMessageId: string | undefined;
-    readonly label: string;
+    readonly stage: "text" | "media_message";
   }): Promise<SendOutcome> {
     const raw = await ilinkPost({
       baseUrl: this.#baseUrl,
@@ -578,28 +581,42 @@ export class WeChatClawBotAdapter implements ChannelAdapter {
       },
       token: this.#botToken,
       timeoutMs: DEFAULT_API_TIMEOUT_MS,
-      label: params.label,
+      label: params.stage === "text" ? "sendMessage" : "sendMediaMessage",
       fetchImpl: this.#fetchImpl,
     });
     const resp = raw.trim() ? parseWeixinApiJson<SendMessageResp>(raw) : {};
-    if (
-      resp.errcode === STALE_TOKEN_ERRCODE ||
-      resp.ret === STALE_TOKEN_ERRCODE
-    ) {
-      this.#cooldownUntilMs = Date.now() + COOLDOWN_DURATION_MS;
-      return {
-        ok: false,
-        retryable: false,
-        errorCode: "WECHAT_SESSION_COOLDOWN",
-        runtimeStatus: "cooldown",
-        cooldownSec: Math.ceil(COOLDOWN_DURATION_MS / 1000),
-      };
-    }
     if ((resp.ret && resp.ret !== 0) || (resp.errcode && resp.errcode !== 0)) {
+      const staleToken =
+        resp.errcode === STALE_TOKEN_ERRCODE ||
+        resp.ret === STALE_TOKEN_ERRCODE;
+      const errorCode = staleToken
+        ? "WECHAT_SESSION_COOLDOWN"
+        : "WECHAT_SEND_REJECTED";
+      // Keep provider diagnostics numeric because the response prose can contain user data.
+      this.#logger.log("warn", "channels.wechat_send_rejected", {
+        binding_id: this.#bindingId,
+        room_seq: params.roomSeq,
+        send_stage: params.stage,
+        error_code: errorCode,
+        ilink_ret: Number.isSafeInteger(resp.ret) ? resp.ret : undefined,
+        ilink_errcode: Number.isSafeInteger(resp.errcode)
+          ? resp.errcode
+          : undefined,
+      });
+      if (staleToken) {
+        this.#cooldownUntilMs = Date.now() + COOLDOWN_DURATION_MS;
+        return {
+          ok: false,
+          retryable: false,
+          errorCode,
+          runtimeStatus: "cooldown",
+          cooldownSec: Math.ceil(COOLDOWN_DURATION_MS / 1000),
+        };
+      }
       return {
         ok: false,
         retryable: false,
-        errorCode: "WECHAT_SEND_REJECTED",
+        errorCode,
       };
     }
     const persisted = this.#rememberQuote(

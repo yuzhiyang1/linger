@@ -63,6 +63,10 @@
   contexts for channel Rooms carry `room_channel` from TeamHub so the Agent
   avoids interactive HTML chat cards and reaction-only acknowledgments in
   external messaging channels without altering normal Rooms.
+  WeChat send rejections log the numeric iLink codes and whether the rejected
+  message carried text or media. The binding and Room sequence link this event
+  to the supervisor's outbound document failure log. Provider response prose
+  and message contents are excluded from these diagnostics.
   Background work that uses a later role's seam starts from the role's
   `started()`, which the host calls once every selected role has started, and
   stops from `stopping()`, called before the first role stops: Memory's

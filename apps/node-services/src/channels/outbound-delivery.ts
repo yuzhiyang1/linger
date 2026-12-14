@@ -207,6 +207,7 @@ async function deliverDocument(
     ctx.logger.log("warn", "channels.outbound_document_send_failed", {
       binding_id: runner.bindingId,
       document_id: documentId,
+      room_seq: roomSeq,
       error_code: outcome.errorCode,
     });
     const isFatal =

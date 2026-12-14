@@ -493,6 +493,84 @@ describe("WeChatClawBotAdapter", () => {
     expect(inboundAttachments).toEqual([1]);
   });
 
+  it("logs numeric iLink rejection codes with the text or media send stage", async () => {
+    const lines: string[] = [];
+    let mediaUploaded = false;
+    const adapter = new WeChatClawBotAdapter({
+      bindingId: "imc_1",
+      botToken: "tok",
+      remoteUserId: "u1@im.wechat",
+      logger: createJsonLogger({
+        service: "test",
+        write: (line) => lines.push(line),
+      }),
+      fetchImpl: vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes("getuploadurl")) {
+          return Response.json({
+            upload_full_url: "https://novac2c.cdn.weixin.qq.com/c2c/upload",
+          });
+        }
+        if (url.includes("novac2c.cdn.weixin.qq.com/c2c/upload")) {
+          mediaUploaded = true;
+          return new Response(null, {
+            headers: { "x-encrypted-param": "enc_param_1" },
+          });
+        }
+        if (url.endsWith("sendmessage")) {
+          return mediaUploaded
+            ? Response.json({ ret: -14, errcode: "private details" })
+            : Response.json({ ret: 3, errcode: 11, errmsg: "private details" });
+        }
+        throw new Error("Unexpected WeChat request");
+      }),
+    });
+
+    await expect(
+      adapter.sendText({ text: "hidden reply", roomSeq: 11 }),
+    ).resolves.toEqual({
+      ok: false,
+      retryable: false,
+      errorCode: "WECHAT_SEND_REJECTED",
+    });
+    await expect(
+      adapter.sendMedia({
+        filename: "hidden.md",
+        bytes: new TextEncoder().encode("# Hidden report"),
+        roomSeq: 12,
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      retryable: false,
+      errorCode: "WECHAT_SESSION_COOLDOWN",
+    });
+
+    const logged = lines.map((line) => JSON.parse(line));
+    expect(logged).toEqual([
+      expect.objectContaining({
+        event: "channels.wechat_send_rejected",
+        binding_id: "imc_1",
+        room_seq: 11,
+        send_stage: "text",
+        error_code: "WECHAT_SEND_REJECTED",
+        ilink_ret: 3,
+        ilink_errcode: 11,
+      }),
+      expect.objectContaining({
+        event: "channels.wechat_send_rejected",
+        binding_id: "imc_1",
+        room_seq: 12,
+        send_stage: "media_message",
+        error_code: "WECHAT_SESSION_COOLDOWN",
+        ilink_ret: -14,
+      }),
+    ]);
+    expect(logged[1]).not.toHaveProperty("ilink_errcode");
+    expect(lines.join("")).not.toMatch(
+      /private details|hidden reply|hidden\.md/,
+    );
+  });
+
   it("persists compact {id, messageId} quote cache, rejects untrusted upload_full_url, and reports cooldown in canSend/sendMedia", async () => {
     let uploadedCiphertext: Uint8Array | undefined;
     let uploadAesKeyHex = "";
